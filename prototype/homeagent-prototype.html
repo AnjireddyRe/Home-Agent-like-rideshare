@@ -1,0 +1,1239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>HomeAgent Interactive Prototype</title>
+<script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { background: #1a1a2e; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; margin: 0; min-height: 100vh; display: flex; flex-direction: column; align-items: center; }
+  .phone-outer { width: 393px; height: 852px; background: #000; border-radius: 54px; padding: 12px; box-shadow: 0 0 0 2px #333, 0 0 0 4px #555, 0 40px 80px rgba(0,0,0,0.7); position: relative; flex-shrink: 0; }
+  .phone-screen { width: 100%; height: 100%; background: #fff; border-radius: 44px; overflow: hidden; position: relative; display: flex; flex-direction: column; }
+  .notch { position: absolute; top: 0; left: 50%; transform: translateX(-50%); width: 120px; height: 34px; background: #000; border-radius: 0 0 20px 20px; z-index: 100; }
+  .status-bar { height: 48px; background: #fff; display: flex; align-items: flex-end; justify-content: space-between; padding: 0 28px 6px; font-size: 12px; font-weight: 600; color: #000; flex-shrink: 0; }
+  .screen-content { flex: 1; overflow-y: auto; overflow-x: hidden; }
+  .screen-content::-webkit-scrollbar { display: none; }
+  .home-indicator { height: 34px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  .home-bar { width: 134px; height: 5px; background: #000; border-radius: 3px; opacity: 0.2; }
+  .typing-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #9ca3af; animation: bounce 1.4s infinite ease-in-out; }
+  .typing-dot:nth-child(2) { animation-delay: 0.2s; }
+  .typing-dot:nth-child(3) { animation-delay: 0.4s; }
+  @keyframes bounce { 0%,80%,100%{transform:translateY(0)} 40%{transform:translateY(-8px)} }
+  .nav-pill { background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); border-radius: 99px; padding: 4px 14px; color: #ccc; font-size: 12px; cursor: pointer; white-space: nowrap; transition: all 0.15s; }
+  .nav-pill:hover { background: rgba(255,255,255,0.18); color: #fff; }
+  .nav-pill.active { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+</style>
+</head>
+<body>
+<script type="text/babel">
+const { useState, useEffect, useRef } = React;
+
+// ── Mock Data ────────────────────────────────────────────────────────────────
+const PROS = [
+  { id: 1, name: "Marcus Johnson", rating: 4.8, reviews: 127, badge: "Top Pro", specialty: "Residential Cooling & Heating", years: 12, price: "$85–$120/hr", img: "MJ", color: "#4f46e5", distance: "2.1 mi", available: "Today" },
+  { id: 2, name: "Sarah Chen",    rating: 4.9, reviews: 89,  badge: "Top Pro", specialty: "HVAC Installation & Repair",   years: 9,  price: "$90–$130/hr", img: "SC", color: "#0891b2", distance: "3.4 mi", available: "Today" },
+  { id: 3, name: "David Rodriguez", rating: 4.7, reviews: 203, badge: "Verified", specialty: "Ductwork & Air Quality", years: 15, price: "$80–$110/hr", img: "DR", color: "#059669", distance: "1.8 mi", available: "Tomorrow" },
+];
+const INSURANCE_QUOTES = [
+  { id: 1, carrier: "StateSafe Insurance",   logo: "SS", color: "#1e40af", annual: 1847, monthly: 154, coverage: "$300k dwelling / $150k personal", deductible: "$1,000", rating: "A+", highlight: "Lowest price" },
+  { id: 2, carrier: "Farmers Direct",        logo: "FD", color: "#92400e", annual: 2103, monthly: 175, coverage: "$350k dwelling / $175k personal", deductible: "$1,500", rating: "A",  highlight: "Best coverage" },
+  { id: 3, carrier: "Allstate Premier",      logo: "AP", color: "#7c3aed", annual: 1923, monthly: 160, coverage: "$325k dwelling / $160k personal", deductible: "$1,000", rating: "A+", highlight: "Trusted brand" },
+];
+const AI_CHAT_SCRIPT = [
+  { role: "ai",   text: "Hi! I'm your HomeAgent AI. What's going on with your home today?" },
+  { role: "user", text: "My AC stopped working and it's 96 degrees outside" },
+  { role: "ai",   text: "Oh no — that's rough in Dallas heat! Let me help. A few quick questions:\n\n1. Is the unit completely off, or is it running but not cooling?\n2. Do you hear any unusual sounds (clicking, buzzing, hissing)?\n3. How old is the unit approximately?", typing: true },
+  { role: "user", text: "It's completely off — no power at all. About 8 years old. No weird sounds." },
+  { role: "ai",   text: "Got it. Complete power loss on an 8-year-old unit usually points to one of these:\n\n• **Tripped circuit breaker** — check your electrical panel first (free fix!)\n• **Blown capacitor** — very common, $150–$350 to repair\n• **Contactor failure** — $100–$250 repair\n• **Failed compressor** — more serious, $1,200–$2,500\n\nWant to try the circuit breaker first? Or if you'd rather have a pro diagnose it, I can find HVAC techs available today.", typing: true },
+  { role: "user", text: "I checked the breaker — it's fine. I need a pro." },
+  { role: "ai",   text: "On it! I found 3 licensed HVAC pros in Dallas who can come out today. All have current TDLR licenses and cleared background checks. Let me show you their profiles.", typing: true },
+];
+
+// ── Life-safety & urgency keyword detection ──────────────────────────────────
+function isLifeSafety(text) {
+  const t = text.toLowerCase();
+  return /gas\s*(smell|leak)|smell.*gas|co alarm|carbon monoxide|fire|smoke alarm/.test(t);
+}
+function isUrgent(text) {
+  const t = text.toLowerCase();
+  return /ac.*(out|not working|stopped|dead)|no cool|no air|heat.*(out|not working)|no heat|flooding|water leak/.test(t);
+}
+
+// ── Utility Components ───────────────────────────────────────────────────────
+const Avatar = ({ initials, color, size = 40 }) => (
+  <div style={{ width: size, height: size, borderRadius: size/2, background: color, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 700, fontSize: size * 0.35, flexShrink: 0 }}>
+    {initials}
+  </div>
+);
+const Stars = ({ rating }) => (
+  <span style={{ color: '#f59e0b', fontSize: 12 }}>{'★'.repeat(Math.floor(rating))}{'☆'.repeat(5 - Math.floor(rating))} <span style={{ color: '#6b7280', fontWeight: 600 }}>{rating}</span></span>
+);
+const Btn = ({ children, onClick, variant = 'primary', className = '', disabled = false }) => {
+  const styles = {
+    primary: 'bg-indigo-600 text-white hover:bg-indigo-700',
+    secondary: 'bg-gray-100 text-gray-800 hover:bg-gray-200',
+    outline: 'border border-indigo-600 text-indigo-600 hover:bg-indigo-50',
+    danger: 'bg-red-600 text-white hover:bg-red-700',
+    success: 'bg-emerald-600 text-white hover:bg-emerald-700',
+  };
+  return (
+    <button onClick={onClick} disabled={disabled}
+      className={`w-full py-3 rounded-2xl font-semibold text-sm transition-all active:scale-95 ${styles[variant]} ${disabled ? 'opacity-40 cursor-not-allowed' : ''} ${className}`}>
+      {children}
+    </button>
+  );
+};
+const TypingIndicator = () => (
+  <div style={{ display: 'flex', gap: 4, padding: '10px 14px', background: '#f3f4f6', borderRadius: '18px 18px 18px 4px', width: 'fit-content', margin: '4px 0' }}>
+    <span className="typing-dot" /><span className="typing-dot" /><span className="typing-dot" />
+  </div>
+);
+
+// ── Status Bar ───────────────────────────────────────────────────────────────
+const StatusBar = () => (
+  <div className="status-bar">
+    <span>9:41</span>
+    <div className="notch" />
+    <span>●●● 100%</span>
+  </div>
+);
+
+// ── Navigation Header ────────────────────────────────────────────────────────
+const NavHeader = ({ title, onBack, action }) => (
+  <div style={{ display: 'flex', alignItems: 'center', padding: '12px 20px', borderBottom: '1px solid #f0f0f0', background: '#fff', position: 'sticky', top: 0, zIndex: 10 }}>
+    {onBack && (
+      <button onClick={onBack} style={{ marginRight: 12, fontSize: 22, color: '#4f46e5', background: 'none', border: 'none', cursor: 'pointer', padding: 0, lineHeight: 1 }}>‹</button>
+    )}
+    <span style={{ fontWeight: 700, fontSize: 17, flex: 1 }}>{title}</span>
+    {action}
+  </div>
+);
+
+// ═══════════════════════════════════════════════════════════════════
+// HOMEOWNER SCREENS
+// ═══════════════════════════════════════════════════════════════════
+
+const HomeScreen = ({ go }) => (
+  <div style={{ background: 'linear-gradient(160deg, #ede9fe 0%, #fff 40%)', minHeight: '100%' }}>
+    <div style={{ padding: '20px 20px 0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <div>
+        <div style={{ fontSize: 13, color: '#6b7280' }}>Good afternoon,</div>
+        <div style={{ fontSize: 20, fontWeight: 800, color: '#1f2937' }}>Alex Johnson 👋</div>
+        <div style={{ fontSize: 12, color: '#9ca3af', marginTop: 2 }}>📍 Dallas, TX 75201</div>
+      </div>
+      <div style={{ width: 44, height: 44, borderRadius: 22, background: '#4f46e5', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 700 }}>AJ</div>
+    </div>
+
+    <div style={{ margin: '16px 20px', background: 'linear-gradient(135deg, #4f46e5, #7c3aed)', borderRadius: 20, padding: '18px 20px', color: '#fff' }}>
+      <div style={{ fontSize: 13, opacity: 0.85 }}>Your home health score</div>
+      <div style={{ fontSize: 36, fontWeight: 800, margin: '4px 0' }}>87/100</div>
+      <div style={{ fontSize: 12, opacity: 0.8 }}>Last checkup: 14 days ago · 3 open items</div>
+    </div>
+
+    <div style={{ padding: '0 20px' }}>
+      <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 12, color: '#1f2937' }}>What do you need?</div>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+        {[
+          { icon: '💬', label: 'Ask AI', sub: 'Diagnose & fix', action: () => go('chat') },
+          { icon: '🔧', label: 'Book a Pro', sub: 'HVAC in Dallas', action: () => go('pro-shortlist') },
+          { icon: '🏠', label: 'Insurance', sub: 'Get quotes', action: () => go('insurance-home') },
+          { icon: '📅', label: 'Schedule', sub: 'Upcoming jobs', action: () => go('job-tracking') },
+        ].map(({ icon, label, sub, action }) => (
+          <button key={label} onClick={action}
+            style={{ background: '#fff', border: '1.5px solid #e5e7eb', borderRadius: 16, padding: '16px 14px', textAlign: 'left', cursor: 'pointer', transition: 'all 0.15s', boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
+            <div style={{ fontSize: 26, marginBottom: 6 }}>{icon}</div>
+            <div style={{ fontWeight: 700, fontSize: 14, color: '#1f2937' }}>{label}</div>
+            <div style={{ fontSize: 12, color: '#9ca3af' }}>{sub}</div>
+          </button>
+        ))}
+      </div>
+    </div>
+
+    <div style={{ padding: '16px 20px' }}>
+      <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 10, color: '#1f2937' }}>Active Job</div>
+      <div onClick={() => go('job-tracking')} style={{ background: '#fff', border: '1.5px solid #e5e7eb', borderRadius: 16, padding: '14px 16px', cursor: 'pointer' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+          <div>
+            <div style={{ fontWeight: 600, fontSize: 14 }}>HVAC Diagnostic & Repair</div>
+            <div style={{ fontSize: 12, color: '#9ca3af', marginTop: 3 }}>Marcus Johnson · Today 2:00 PM</div>
+          </div>
+          <span style={{ background: '#dcfce7', color: '#16a34a', borderRadius: 99, padding: '2px 10px', fontSize: 11, fontWeight: 700 }}>En Route</span>
+        </div>
+        <div style={{ marginTop: 10, background: '#f9fafb', borderRadius: 10, padding: '8px 12px', fontSize: 12, color: '#4b5563' }}>
+          🔧 Arriving in ~12 min · Track on map ›
+        </div>
+      </div>
+    </div>
+
+    <div style={{ padding: '0 20px 20px' }}>
+      <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 10, color: '#1f2937' }}>Quick Help</div>
+      <button onClick={() => go('chat')} style={{ width: '100%', background: '#f3f4f6', border: 'none', borderRadius: 14, padding: '14px 16px', textAlign: 'left', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 10 }}>
+        <span style={{ fontSize: 20 }}>✨</span>
+        <span style={{ fontSize: 14, color: '#4b5563' }}>Ask about HVAC, leaks, electrical…</span>
+      </button>
+    </div>
+  </div>
+);
+
+const ChatScreen = ({ go }) => {
+  const [messages, setMessages] = useState([AI_CHAT_SCRIPT[0]]);
+  const [step, setStep] = useState(0);
+  const [input, setInput] = useState('');
+  const [typing, setTyping] = useState(false);
+  const [showDIY, setShowDIY] = useState(false);
+  const bottomRef = useRef(null);
+
+  const advance = (userText) => {
+    const nextUser = AI_CHAT_SCRIPT[step + 1];
+    const nextAI   = AI_CHAT_SCRIPT[step + 2];
+    if (!nextUser || nextUser.role !== 'user') return;
+
+    const checkText = userText || nextUser.text;
+    if (isLifeSafety(checkText)) { go('lifesafety'); return; }
+
+    setMessages(m => [...m, { role: 'user', text: checkText }]);
+    setInput('');
+    setStep(s => s + 2);
+
+    if (nextAI) {
+      setTyping(true);
+      setTimeout(() => {
+        setTyping(false);
+        setMessages(m => [...m, nextAI]);
+        if (step + 2 === 4) setShowDIY(true);
+        if (step + 2 === AI_CHAT_SCRIPT.length - 1) {
+          setTimeout(() => go('pro-shortlist'), 1200);
+        }
+      }, 1400);
+    }
+  };
+
+  useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, typing]);
+
+  const canAdvance = step + 1 < AI_CHAT_SCRIPT.length;
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+      <NavHeader title="HomeAgent AI" onBack={() => go('home')}
+        action={<span style={{ fontSize: 12, color: '#4f46e5', fontWeight: 600 }}>✦ AI</span>} />
+      <div style={{ flex: 1, overflowY: 'auto', padding: '12px 16px', background: '#f9fafb' }}>
+        {messages.map((m, i) => (
+          <div key={i} style={{ display: 'flex', justifyContent: m.role === 'user' ? 'flex-end' : 'flex-start', marginBottom: 8 }}>
+            {m.role === 'ai' && <div style={{ width: 28, height: 28, borderRadius: 14, background: '#4f46e5', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: 14, marginRight: 8, flexShrink: 0, alignSelf: 'flex-end' }}>✦</div>}
+            <div style={{ maxWidth: '78%', background: m.role === 'user' ? '#4f46e5' : '#fff', color: m.role === 'user' ? '#fff' : '#1f2937', borderRadius: m.role === 'user' ? '18px 18px 4px 18px' : '18px 18px 18px 4px', padding: '10px 14px', fontSize: 13.5, lineHeight: 1.5, boxShadow: '0 1px 4px rgba(0,0,0,0.06)' }}>
+              {m.text.split('\n').map((line, li) => <div key={li}>{line || <br />}</div>)}
+            </div>
+          </div>
+        ))}
+        {typing && (
+          <div style={{ display: 'flex', alignItems: 'flex-end', gap: 8, marginBottom: 8 }}>
+            <div style={{ width: 28, height: 28, borderRadius: 14, background: '#4f46e5', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: 14, flexShrink: 0 }}>✦</div>
+            <TypingIndicator />
+          </div>
+        )}
+        {showDIY && !typing && (
+          <div style={{ background: '#ede9fe', border: '1px solid #c4b5fd', borderRadius: 14, padding: '12px 14px', margin: '8px 0', fontSize: 13 }}>
+            <div style={{ fontWeight: 700, color: '#4f46e5', marginBottom: 6 }}>🔧 DIY Guide Available</div>
+            <div style={{ color: '#5b21b6', fontSize: 12 }}>Breaker check → Capacitor test → Contactor inspect</div>
+            <button onClick={() => go('pro-shortlist')} style={{ marginTop: 8, fontSize: 12, color: '#4f46e5', fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>Skip DIY → Book a Pro ›</button>
+          </div>
+        )}
+        <div ref={bottomRef} />
+      </div>
+      <div style={{ padding: '10px 16px 12px', background: '#fff', borderTop: '1px solid #f0f0f0' }}>
+        <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+          {canAdvance && (
+            <button onClick={() => advance('')}
+              style={{ flex: 1, background: '#f3f4f6', border: 'none', borderRadius: 12, padding: '8px 12px', fontSize: 12, color: '#4b5563', cursor: 'pointer', textAlign: 'left' }}>
+              💬 {AI_CHAT_SCRIPT[step + 1]?.text.slice(0, 40)}…
+            </button>
+          )}
+        </div>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <input value={input} onChange={e => setInput(e.target.value)}
+            onKeyDown={e => e.key === 'Enter' && input && advance(input)}
+            placeholder="Ask about your home…"
+            style={{ flex: 1, background: '#f3f4f6', border: '1.5px solid #e5e7eb', borderRadius: 20, padding: '10px 16px', fontSize: 14, outline: 'none' }} />
+          <button onClick={() => input ? advance(input) : canAdvance && advance('')}
+            style={{ width: 40, height: 40, borderRadius: 20, background: '#4f46e5', border: 'none', cursor: 'pointer', color: '#fff', fontSize: 18, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>↑</button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const LifeSafetyScreen = ({ go }) => (
+  <div style={{ minHeight: '100%', background: '#fee2e2', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 24, textAlign: 'center' }}>
+    <div style={{ fontSize: 72, marginBottom: 16 }}>⚠️</div>
+    <div style={{ fontSize: 24, fontWeight: 900, color: '#991b1b', marginBottom: 8 }}>Life-Safety Alert</div>
+    <div style={{ fontSize: 14, color: '#7f1d1d', marginBottom: 24, lineHeight: 1.6 }}>
+      You've described a potential life-threatening emergency.<br />
+      <strong>Do NOT book a pro — call emergency services NOW.</strong>
+    </div>
+    <div style={{ width: '100%', marginBottom: 12 }}>
+      <a href="tel:911" style={{ display: 'block', background: '#dc2626', color: '#fff', borderRadius: 20, padding: '16px', fontWeight: 800, fontSize: 20, textDecoration: 'none', boxShadow: '0 4px 20px rgba(220,38,38,0.5)' }}>
+        📞 Call 911
+      </a>
+    </div>
+    <div style={{ fontSize: 12, color: '#b91c1c', marginBottom: 24, lineHeight: 1.5 }}>
+      If you smell gas or carbon monoxide:<br />
+      1. Leave immediately — don't use light switches<br />
+      2. Leave the door open<br />
+      3. Call 911 from outside
+    </div>
+    <div style={{ background: '#fff', border: '1px solid #fca5a5', borderRadius: 14, padding: '14px 16px', width: '100%', marginBottom: 16, textAlign: 'left' }}>
+      <div style={{ fontSize: 12, fontWeight: 700, color: '#991b1b', marginBottom: 8 }}>Emergency contacts</div>
+      {[['Atmos Energy (gas emergency)', '1-888-286-6700'], ['Oncor (electrical)', '1-888-313-4747'], ['Dallas Fire Rescue', '911']].map(([n, p]) => (
+        <div key={n} style={{ fontSize: 12, color: '#7f1d1d', padding: '4px 0', borderBottom: '1px solid #fee2e2' }}>{n}: <strong>{p}</strong></div>
+      ))}
+    </div>
+    <button onClick={() => go('home')} style={{ fontSize: 13, color: '#6b7280', background: 'none', border: 'none', cursor: 'pointer' }}>
+      I'm safe — go back to HomeAgent
+    </button>
+  </div>
+);
+
+const UrgentInputScreen = ({ go }) => {
+  const [val, setVal] = useState('');
+  const [err, setErr] = useState('');
+  const submit = () => {
+    if (!val.trim()) { setErr('Please describe your issue'); return; }
+    if (isLifeSafety(val)) { go('lifesafety'); return; }
+    go('urgent-queue');
+  };
+  return (
+    <div style={{ minHeight: '100%' }}>
+      <NavHeader title="Urgent Job" onBack={() => go('home')} />
+      <div style={{ padding: 20 }}>
+        <div style={{ background: '#fff7ed', border: '1.5px solid #fed7aa', borderRadius: 16, padding: '14px 16px', marginBottom: 20 }}>
+          <div style={{ fontWeight: 700, color: '#c2410c', fontSize: 15 }}>⚡ Urgent Fast-Track</div>
+          <div style={{ fontSize: 12, color: '#9a3412', marginTop: 4 }}>Your job is flagged as time-sensitive. We'll prioritize pros available today.</div>
+        </div>
+        <div style={{ marginBottom: 16 }}>
+          <label style={{ display: 'block', fontWeight: 700, fontSize: 14, color: '#1f2937', marginBottom: 8 }}>Describe the issue</label>
+          <textarea value={val} onChange={e => { setVal(e.target.value); setErr(''); }} rows={4}
+            placeholder="e.g. AC completely out, 96°F outside, unit won't turn on at all…"
+            style={{ width: '100%', borderRadius: 14, border: err ? '1.5px solid #ef4444' : '1.5px solid #e5e7eb', padding: '12px 14px', fontSize: 14, resize: 'none', outline: 'none', boxSizing: 'border-box' }} />
+          {err && <div style={{ color: '#ef4444', fontSize: 12, marginTop: 4 }}>{err}</div>}
+        </div>
+        <div style={{ marginBottom: 20 }}>
+          <div style={{ fontWeight: 700, fontSize: 14, color: '#1f2937', marginBottom: 10 }}>Common urgent issues</div>
+          {['AC completely out (heat risk)', 'Heating not working (cold risk)', 'Water leak / flooding', 'No hot water'].map(s => (
+            <button key={s} onClick={() => setVal(s)} style={{ display: 'block', width: '100%', textAlign: 'left', background: val === s ? '#ede9fe' : '#f9fafb', border: val === s ? '1.5px solid #818cf8' : '1.5px solid #e5e7eb', borderRadius: 12, padding: '10px 14px', marginBottom: 8, fontSize: 13, cursor: 'pointer', color: '#374151' }}>
+              {s}
+            </button>
+          ))}
+        </div>
+        <Btn onClick={submit}>Find Available Pros Now</Btn>
+      </div>
+    </div>
+  );
+};
+
+const UrgentQueueScreen = ({ go }) => {
+  const [secs, setSecs] = useState(47);
+  useEffect(() => {
+    const t = setInterval(() => setSecs(s => { if (s <= 1) { clearInterval(t); go('pro-shortlist'); return 0; } return s - 1; }), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const pct = Math.round((1 - secs / 47) * 100);
+  return (
+    <div style={{ minHeight: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 24, textAlign: 'center', background: '#f0fdf4' }}>
+      <div style={{ fontSize: 48, marginBottom: 16 }}>🔍</div>
+      <div style={{ fontSize: 20, fontWeight: 800, color: '#14532d', marginBottom: 8 }}>Finding Urgent Pros</div>
+      <div style={{ fontSize: 13, color: '#166534', marginBottom: 24 }}>Matching you with HVAC technicians available today in Dallas</div>
+      <div style={{ width: 120, height: 120, marginBottom: 20, position: 'relative' }}>
+        <svg width={120} height={120} style={{ transform: 'rotate(-90deg)' }}>
+          <circle cx={60} cy={60} r={50} fill="none" stroke="#dcfce7" strokeWidth={8} />
+          <circle cx={60} cy={60} r={50} fill="none" stroke="#16a34a" strokeWidth={8} strokeDasharray={314} strokeDashoffset={314 - (314 * pct / 100)} strokeLinecap="round" style={{ transition: 'stroke-dashoffset 1s ease' }} />
+        </svg>
+        <div style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%,-50%)', fontSize: 24, fontWeight: 800, color: '#14532d' }}>{secs}s</div>
+      </div>
+      <div style={{ background: '#fff', border: '1px solid #bbf7d0', borderRadius: 14, padding: '14px 16px', width: '100%', textAlign: 'left' }}>
+        {[
+          { done: true,  t: 'Issue flagged as urgent' },
+          { done: pct > 30, t: 'Checking pro availability' },
+          { done: pct > 60, t: 'Verifying TDLR licenses' },
+          { done: pct > 85, t: 'Preparing your shortlist' },
+        ].map(({ done, t }) => (
+          <div key={t} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '5px 0', fontSize: 13, color: done ? '#15803d' : '#9ca3af' }}>
+            <span style={{ fontSize: 16 }}>{done ? '✅' : '○'}</span>{t}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+const ProShortlistScreen = ({ go, setSelectedPro }) => (
+  <div style={{ minHeight: '100%' }}>
+    <NavHeader title="Choose Your Pro" onBack={() => go('home')} />
+    <div style={{ padding: '12px 16px 0' }}>
+      <div style={{ background: '#ede9fe', border: '1px solid #c4b5fd', borderRadius: 12, padding: '10px 14px', fontSize: 12, color: '#5b21b6', marginBottom: 14 }}>
+        ✦ AI shortlisted these 3 pros based on your issue, location, and ratings.
+      </div>
+      {PROS.map(pro => (
+        <div key={pro.id} onClick={() => { setSelectedPro(pro); go('pro-profile'); }}
+          style={{ background: '#fff', border: '1.5px solid #e5e7eb', borderRadius: 18, padding: '16px', marginBottom: 12, cursor: 'pointer', boxShadow: '0 2px 8px rgba(0,0,0,0.05)' }}>
+          <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start' }}>
+            <Avatar initials={pro.img} color={pro.color} size={52} />
+            <div style={{ flex: 1 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                <div style={{ fontWeight: 700, fontSize: 15 }}>{pro.name}</div>
+                <span style={{ background: pro.badge === 'Top Pro' ? '#fef3c7' : '#f0fdf4', color: pro.badge === 'Top Pro' ? '#92400e' : '#15803d', borderRadius: 99, padding: '2px 8px', fontSize: 10, fontWeight: 700 }}>{pro.badge}</span>
+              </div>
+              <div style={{ fontSize: 12, color: '#6b7280', marginTop: 2 }}>{pro.specialty}</div>
+              <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Stars rating={pro.rating} />
+                <span style={{ fontSize: 11, color: '#9ca3af' }}>({pro.reviews})</span>
+              </div>
+              <div style={{ marginTop: 8, display: 'flex', gap: 12 }}>
+                <span style={{ fontSize: 12, color: '#4b5563' }}>📍 {pro.distance}</span>
+                <span style={{ fontSize: 12, color: '#4b5563' }}>💰 {pro.price}</span>
+                <span style={{ fontSize: 12, color: pro.available === 'Today' ? '#16a34a' : '#9ca3af', fontWeight: 600 }}>🗓 {pro.available}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  </div>
+);
+
+const ProProfileScreen = ({ pro, go }) => {
+  if (!pro) { go('pro-shortlist'); return null; }
+  return (
+    <div style={{ minHeight: '100%' }}>
+      <NavHeader title="Pro Profile" onBack={() => go('pro-shortlist')} />
+      <div style={{ padding: 20 }}>
+        <div style={{ display: 'flex', gap: 16, alignItems: 'center', marginBottom: 20 }}>
+          <Avatar initials={pro.img} color={pro.color} size={72} />
+          <div>
+            <div style={{ fontWeight: 800, fontSize: 18 }}>{pro.name}</div>
+            <div style={{ fontSize: 13, color: '#6b7280', marginTop: 2 }}>{pro.specialty}</div>
+            <div style={{ marginTop: 6 }}><Stars rating={pro.rating} /></div>
+          </div>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10, marginBottom: 20 }}>
+          {[['⭐', pro.rating, 'Rating'], ['📋', pro.reviews, 'Reviews'], ['🔧', `${pro.years}yr`, 'Experience']].map(([ic, val, lbl]) => (
+            <div key={lbl} style={{ background: '#f9fafb', borderRadius: 14, padding: '12px 8px', textAlign: 'center' }}>
+              <div style={{ fontSize: 20 }}>{ic}</div>
+              <div style={{ fontWeight: 700, fontSize: 15, marginTop: 2 }}>{val}</div>
+              <div style={{ fontSize: 10, color: '#9ca3af' }}>{lbl}</div>
+            </div>
+          ))}
+        </div>
+        <div style={{ marginBottom: 20 }}>
+          <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 10 }}>Verifications</div>
+          {[['✅', 'TDLR License', 'Verified by HomeAgent'], ['✅', 'Background Check', 'Cleared via Checkr'], ['✅', 'Insurance (COI)', 'Current & on file']].map(([ic, title, sub]) => (
+            <div key={title} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 0', borderBottom: '1px solid #f3f4f6' }}>
+              <span style={{ fontSize: 18 }}>{ic}</span>
+              <div><div style={{ fontWeight: 600, fontSize: 13 }}>{title}</div><div style={{ fontSize: 11, color: '#9ca3af' }}>{sub}</div></div>
+            </div>
+          ))}
+        </div>
+        <div style={{ marginBottom: 16 }}>
+          <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 8 }}>Recent Reviews</div>
+          {['Fixed my AC in 2 hours. Fair price, professional.', 'Diagnosed the issue immediately. Highly recommend!'].map((r, i) => (
+            <div key={i} style={{ background: '#f9fafb', borderRadius: 12, padding: '10px 14px', marginBottom: 8, fontSize: 12, color: '#4b5563', lineHeight: 1.5 }}>
+              ★★★★★ "{r}"
+            </div>
+          ))}
+        </div>
+        <Btn onClick={() => go('schedule')}>Book {pro.name.split(' ')[0]}</Btn>
+      </div>
+    </div>
+  );
+};
+
+const ScheduleScreen = ({ pro, go }) => {
+  const [date, setDate] = useState('');
+  const [time, setTime] = useState('');
+  const slots = ['8:00 AM', '10:00 AM', '12:00 PM', '2:00 PM', '4:00 PM'];
+  return (
+    <div style={{ minHeight: '100%' }}>
+      <NavHeader title="Schedule" onBack={() => go('pro-profile')} />
+      <div style={{ padding: 20 }}>
+        {pro && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, background: '#f9fafb', borderRadius: 14, padding: '12px 14px', marginBottom: 20 }}>
+            <Avatar initials={pro.img} color={pro.color} size={40} />
+            <div><div style={{ fontWeight: 600, fontSize: 14 }}>{pro.name}</div><div style={{ fontSize: 12, color: '#9ca3af' }}>{pro.specialty}</div></div>
+          </div>
+        )}
+        <div style={{ marginBottom: 20 }}>
+          <label style={{ display: 'block', fontWeight: 700, fontSize: 14, marginBottom: 8 }}>Select date</label>
+          <input type="date" value={date} onChange={e => setDate(e.target.value)} min={new Date().toISOString().split('T')[0]}
+            style={{ width: '100%', borderRadius: 12, border: '1.5px solid #e5e7eb', padding: '12px 14px', fontSize: 14, outline: 'none', boxSizing: 'border-box' }} />
+        </div>
+        <div style={{ marginBottom: 24 }}>
+          <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 10 }}>Select time</div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            {slots.map(s => (
+              <button key={s} onClick={() => setTime(s)}
+                style={{ background: time === s ? '#4f46e5' : '#f3f4f6', color: time === s ? '#fff' : '#374151', border: 'none', borderRadius: 10, padding: '8px 16px', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>{s}</button>
+            ))}
+          </div>
+        </div>
+        <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 14, padding: '12px 14px', marginBottom: 20 }}>
+          <div style={{ fontSize: 12, color: '#15803d' }}>💡 Pro will call 30 min before arrival. No-show fee: $25 if cancelled less than 2 hrs before.</div>
+        </div>
+        <Btn onClick={() => go('payment')} disabled={!date || !time}>Continue to Payment</Btn>
+      </div>
+    </div>
+  );
+};
+
+const PaymentScreen = ({ pro, go }) => {
+  const [card, setCard] = useState('');
+  const [saving, setSaving] = useState(false);
+  const submit = () => { setSaving(true); setTimeout(() => { setSaving(false); go('booking-confirmed'); }, 1500); };
+  return (
+    <div style={{ minHeight: '100%' }}>
+      <NavHeader title="Payment" onBack={() => go('schedule')} />
+      <div style={{ padding: 20 }}>
+        <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 14, padding: '12px 14px', marginBottom: 20 }}>
+          <div style={{ fontWeight: 700, fontSize: 13, color: '#15803d', marginBottom: 4 }}>🔐 Authorize Only — Not Charged Yet</div>
+          <div style={{ fontSize: 12, color: '#166534', lineHeight: 1.5 }}>Your card is held now and only charged after the job is complete and you digitally sign off. 48-hour dispute window applies.</div>
+        </div>
+        <div style={{ marginBottom: 20 }}>
+          <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 10 }}>Order Summary</div>
+          {[['HVAC Diagnostic', '$95.00'], ['Service fee (18%)', '$17.10'], ['Tax', '$8.40']].map(([l, v]) => (
+            <div key={l} style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', fontSize: 13, borderBottom: '1px solid #f3f4f6' }}>
+              <span style={{ color: '#6b7280' }}>{l}</span><span style={{ fontWeight: 600 }}>{v}</span>
+            </div>
+          ))}
+          <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 0', fontSize: 15, fontWeight: 800 }}>
+            <span>Estimated Total</span><span>~$120.50</span>
+          </div>
+          <div style={{ fontSize: 11, color: '#9ca3af' }}>Final amount charged after job completion + any parts/materials.</div>
+        </div>
+        <div style={{ marginBottom: 20 }}>
+          <label style={{ display: 'block', fontWeight: 700, fontSize: 14, marginBottom: 8 }}>Card Number</label>
+          <input value={card} onChange={e => setCard(e.target.value)} placeholder="4242 4242 4242 4242" maxLength={19}
+            style={{ width: '100%', borderRadius: 12, border: '1.5px solid #e5e7eb', padding: '12px 14px', fontSize: 14, outline: 'none', boxSizing: 'border-box', fontFamily: 'monospace', letterSpacing: 2 }} />
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginTop: 12 }}>
+            <input placeholder="MM/YY" style={{ borderRadius: 12, border: '1.5px solid #e5e7eb', padding: '12px 14px', fontSize: 14, outline: 'none' }} />
+            <input placeholder="CVV" style={{ borderRadius: 12, border: '1.5px solid #e5e7eb', padding: '12px 14px', fontSize: 14, outline: 'none' }} />
+          </div>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 20, fontSize: 12, color: '#9ca3af' }}>
+          <span>🔒</span><span>Payments secured by Stripe. Card authorized now, captured after job sign-off.</span>
+        </div>
+        <Btn onClick={submit} disabled={saving}>{saving ? 'Authorizing…' : 'Authorize & Confirm Booking'}</Btn>
+      </div>
+    </div>
+  );
+};
+
+const BookingConfirmedScreen = ({ pro, go }) => (
+  <div style={{ minHeight: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 24, textAlign: 'center' }}>
+    <div style={{ width: 80, height: 80, borderRadius: 40, background: '#dcfce7', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 40, marginBottom: 20 }}>✅</div>
+    <div style={{ fontSize: 22, fontWeight: 800, marginBottom: 6 }}>Booking Confirmed!</div>
+    <div style={{ fontSize: 13, color: '#6b7280', marginBottom: 24, lineHeight: 1.6 }}>
+      {pro ? `${pro.name} is confirmed for your HVAC job.` : 'Your HVAC job is confirmed.'}<br />You'll receive a text confirmation shortly.
+    </div>
+    <div style={{ background: '#f9fafb', border: '1.5px solid #e5e7eb', borderRadius: 18, padding: '16px 20px', width: '100%', textAlign: 'left', marginBottom: 20 }}>
+      {pro && <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14 }}>
+        <Avatar initials={pro.img} color={pro.color} size={48} />
+        <div><div style={{ fontWeight: 700 }}>{pro.name}</div><div style={{ fontSize: 12, color: '#9ca3af' }}>{pro.specialty}</div></div>
+      </div>}
+      {[['📅', 'Date', 'Today · 2:00 PM'], ['📍', 'Address', '1234 Elm St, Dallas TX'], ['💰', 'Authorized', '~$120.50'], ['🔐', 'Payment', 'Captured after sign-off']].map(([ic, l, v]) => (
+        <div key={l} style={{ display: 'flex', gap: 10, padding: '6px 0', fontSize: 13, borderTop: '1px solid #f3f4f6' }}>
+          <span>{ic}</span><span style={{ color: '#9ca3af' }}>{l}:</span><span style={{ fontWeight: 600 }}>{v}</span>
+        </div>
+      ))}
+    </div>
+    <Btn onClick={() => go('job-tracking')}>Track Job</Btn>
+    <button onClick={() => go('home')} style={{ marginTop: 12, fontSize: 13, color: '#6b7280', background: 'none', border: 'none', cursor: 'pointer' }}>Back to Home</button>
+  </div>
+);
+
+const JobTrackingScreen = ({ pro, go }) => {
+  const steps = [
+    { icon: '✅', label: 'Booking confirmed', done: true },
+    { icon: '🚗', label: 'Pro en route', done: true, active: true },
+    { icon: '🔧', label: 'Job in progress', done: false },
+    { icon: '✏️', label: 'Awaiting sign-off', done: false },
+    { icon: '✅', label: 'Complete', done: false },
+  ];
+  return (
+    <div style={{ minHeight: '100%' }}>
+      <NavHeader title="Track Job" onBack={() => go('home')} />
+      <div style={{ padding: 20 }}>
+        <div style={{ background: 'linear-gradient(135deg, #4f46e5, #7c3aed)', borderRadius: 18, padding: '16px 20px', color: '#fff', marginBottom: 20 }}>
+          <div style={{ fontSize: 12, opacity: 0.8 }}>Status</div>
+          <div style={{ fontSize: 20, fontWeight: 800, marginTop: 2 }}>🚗 Pro En Route</div>
+          <div style={{ fontSize: 13, opacity: 0.85, marginTop: 4 }}>Marcus Johnson · Arriving ~2:00 PM · 12 min away</div>
+        </div>
+        {pro && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, background: '#f9fafb', borderRadius: 14, padding: '12px 14px', marginBottom: 20 }}>
+            <Avatar initials={pro.img} color={pro.color} size={44} />
+            <div style={{ flex: 1 }}>
+              <div style={{ fontWeight: 700 }}>{pro.name}</div>
+              <div style={{ fontSize: 12, color: '#9ca3af' }}>{pro.specialty}</div>
+            </div>
+            <button style={{ background: '#e0e7ff', border: 'none', borderRadius: 20, padding: '8px 14px', fontSize: 12, color: '#4f46e5', fontWeight: 600, cursor: 'pointer' }}>💬 Chat</button>
+          </div>
+        )}
+        <div style={{ marginBottom: 20 }}>
+          {steps.map(({ icon, label, done, active }, i) => (
+            <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '10px 0', position: 'relative' }}>
+              {i < steps.length - 1 && <div style={{ position: 'absolute', left: 17, top: 36, width: 2, height: '100%', background: done ? '#4f46e5' : '#e5e7eb' }} />}
+              <div style={{ width: 36, height: 36, borderRadius: 18, background: done ? '#4f46e5' : '#f3f4f6', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18, flexShrink: 0, border: active ? '2px solid #4f46e5' : 'none', boxShadow: active ? '0 0 0 4px rgba(79,70,229,0.2)' : 'none' }}>
+                {icon}
+              </div>
+              <div style={{ fontWeight: active ? 700 : done ? 600 : 400, fontSize: 14, color: done ? '#1f2937' : '#9ca3af' }}>{label}</div>
+              {active && <span style={{ marginLeft: 'auto', fontSize: 11, background: '#ede9fe', color: '#4f46e5', borderRadius: 99, padding: '2px 8px', fontWeight: 700 }}>Current</span>}
+            </div>
+          ))}
+        </div>
+        <Btn onClick={() => go('job-complete')} variant="outline">Simulate Job Completed</Btn>
+      </div>
+    </div>
+  );
+};
+
+const JobCompleteScreen = ({ pro, go }) => {
+  const [signed, setSigned] = useState(false);
+  return (
+    <div style={{ minHeight: '100%' }}>
+      <NavHeader title="Job Complete" />
+      <div style={{ padding: 20 }}>
+        <div style={{ background: '#f0fdf4', border: '1.5px solid #bbf7d0', borderRadius: 16, padding: '16px', marginBottom: 20 }}>
+          <div style={{ fontWeight: 700, color: '#15803d', fontSize: 15, marginBottom: 4 }}>🔧 Work Completed</div>
+          <div style={{ fontSize: 13, color: '#166534' }}>Replaced capacitor + cleaned condenser coils. Unit running normally.</div>
+        </div>
+        <div style={{ marginBottom: 20 }}>
+          <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 10 }}>Final Invoice</div>
+          {[['Diagnostic', '$95.00'], ['Capacitor (part)', '$78.00'], ['Labor (1.5 hr)', '$127.50'], ['Service fee (18%)', '$54.09'], ['Tax', '$22.55']].map(([l, v]) => (
+            <div key={l} style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', fontSize: 13, borderBottom: '1px solid #f3f4f6' }}>
+              <span style={{ color: '#6b7280' }}>{l}</span><span style={{ fontWeight: 600 }}>{v}</span>
+            </div>
+          ))}
+          <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 0', fontSize: 16, fontWeight: 800 }}>
+            <span>Total</span><span>$377.14</span>
+          </div>
+        </div>
+        {!signed ? (
+          <div style={{ marginBottom: 20 }}>
+            <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 8 }}>✏️ Digital Sign-off Required</div>
+            <div style={{ background: '#f9fafb', border: '2px dashed #d1d5db', borderRadius: 14, padding: '24px', textAlign: 'center', marginBottom: 12, minHeight: 80, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <span style={{ color: '#9ca3af', fontSize: 13 }}>Tap to sign</span>
+            </div>
+            <Btn onClick={() => setSigned(true)}>Sign & Release Payment</Btn>
+          </div>
+        ) : (
+          <div style={{ marginBottom: 20 }}>
+            <div style={{ background: '#dcfce7', border: '1.5px solid #86efac', borderRadius: 14, padding: '14px 16px', marginBottom: 16, textAlign: 'center' }}>
+              <div style={{ fontWeight: 700, color: '#15803d', fontSize: 15 }}>✅ Signed & Payment Released</div>
+              <div style={{ fontSize: 12, color: '#166534', marginTop: 4 }}>$377.14 captured. Pro paid via ACH in 2–3 business days. 48-hr dispute window open.</div>
+            </div>
+            <Btn onClick={() => go('review')}>Leave a Review</Btn>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+const ReviewScreen = ({ pro, go }) => {
+  const [rating, setRating] = useState(0);
+  const [text, setText] = useState('');
+  const [done, setDone] = useState(false);
+  if (done) return (
+    <div style={{ minHeight: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 24, textAlign: 'center' }}>
+      <div style={{ fontSize: 64, marginBottom: 16 }}>🙏</div>
+      <div style={{ fontSize: 20, fontWeight: 800, marginBottom: 8 }}>Thanks for your review!</div>
+      <div style={{ fontSize: 13, color: '#6b7280', marginBottom: 24 }}>Your feedback helps other homeowners find great pros.</div>
+      <Btn onClick={() => go('home')}>Back to Home</Btn>
+    </div>
+  );
+  return (
+    <div style={{ minHeight: '100%' }}>
+      <NavHeader title="Leave a Review" />
+      <div style={{ padding: 20 }}>
+        {pro && <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 20 }}>
+          <Avatar initials={pro.img} color={pro.color} size={48} />
+          <div><div style={{ fontWeight: 700, fontSize: 16 }}>{pro.name}</div><div style={{ fontSize: 12, color: '#9ca3af' }}>HVAC Repair · Today</div></div>
+        </div>}
+        <div style={{ marginBottom: 20, textAlign: 'center' }}>
+          <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 12 }}>How was your experience?</div>
+          <div style={{ display: 'flex', justifyContent: 'center', gap: 8 }}>
+            {[1,2,3,4,5].map(n => (
+              <button key={n} onClick={() => setRating(n)} style={{ fontSize: 40, background: 'none', border: 'none', cursor: 'pointer', opacity: n <= rating ? 1 : 0.3, transition: 'opacity 0.15s' }}>★</button>
+            ))}
+          </div>
+        </div>
+        <div style={{ marginBottom: 20 }}>
+          <label style={{ display: 'block', fontWeight: 700, fontSize: 14, marginBottom: 8 }}>Write a review (optional)</label>
+          <textarea value={text} onChange={e => setText(e.target.value)} rows={4} placeholder="How did it go? What did they fix?"
+            style={{ width: '100%', borderRadius: 14, border: '1.5px solid #e5e7eb', padding: '12px 14px', fontSize: 14, resize: 'none', outline: 'none', boxSizing: 'border-box' }} />
+        </div>
+        <Btn onClick={() => setDone(true)} disabled={rating === 0}>Submit Review</Btn>
+      </div>
+    </div>
+  );
+};
+
+const InsuranceHomeScreen = ({ go }) => (
+  <div style={{ minHeight: '100%' }}>
+    <NavHeader title="Home Insurance" onBack={() => go('home')} />
+    <div style={{ padding: 20 }}>
+      <div style={{ background: 'linear-gradient(135deg, #1e40af, #3b82f6)', borderRadius: 18, padding: '20px', color: '#fff', marginBottom: 20, textAlign: 'center' }}>
+        <div style={{ fontSize: 40, marginBottom: 8 }}>🏠</div>
+        <div style={{ fontSize: 18, fontWeight: 800 }}>Compare & Save on Home Insurance</div>
+        <div style={{ fontSize: 12, opacity: 0.85, marginTop: 6 }}>Dallas TX homeowners save avg $340/year switching through HomeAgent</div>
+      </div>
+      <div style={{ background: '#fef3c7', border: '1px solid #fcd34d', borderRadius: 12, padding: '10px 14px', marginBottom: 20, fontSize: 12, color: '#92400e' }}>
+        ⚠️ <strong>Beta feature</strong> — Insurance quotes available with partner carriers. Availability may vary.
+      </div>
+      <div style={{ marginBottom: 20 }}>
+        <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 10 }}>Your Property</div>
+        {[['📍', 'Address', '1234 Elm St, Dallas TX 75201'], ['🏠', 'Home type', 'Single family · 2,150 sq ft'], ['📅', 'Year built', '1998'], ['💰', 'Current premium', '$2,340/year']].map(([ic, l, v]) => (
+          <div key={l} style={{ display: 'flex', gap: 10, padding: '8px 0', fontSize: 13, borderBottom: '1px solid #f3f4f6' }}>
+            <span>{ic}</span><span style={{ color: '#9ca3af', width: 110 }}>{l}</span><span style={{ fontWeight: 600 }}>{v}</span>
+          </div>
+        ))}
+      </div>
+      <Btn onClick={() => go('insurance-quotes')}>Get My Quotes (3 carriers)</Btn>
+      <div style={{ marginTop: 12, fontSize: 11, color: '#9ca3af', textAlign: 'center' }}>
+        Quotes from licensed Texas carriers · No spam · 2-min process
+      </div>
+    </div>
+  </div>
+);
+
+const InsuranceQuotesScreen = ({ go, setSelectedQuote }) => (
+  <div style={{ minHeight: '100%' }}>
+    <NavHeader title="Your Quotes" onBack={() => go('insurance-home')} />
+    <div style={{ padding: '12px 16px 0' }}>
+      <div style={{ background: '#dcfce7', border: '1px solid #86efac', borderRadius: 12, padding: '10px 14px', marginBottom: 16, fontSize: 12, color: '#15803d' }}>
+        ✅ You could save up to <strong>$493/year</strong> vs. your current premium!
+      </div>
+      {INSURANCE_QUOTES.map(q => (
+        <div key={q.id} onClick={() => { setSelectedQuote(q); go('insurance-selected'); }}
+          style={{ background: '#fff', border: '1.5px solid #e5e7eb', borderRadius: 18, padding: '16px', marginBottom: 12, cursor: 'pointer', position: 'relative', overflow: 'hidden' }}>
+          {q.highlight && <div style={{ position: 'absolute', top: 12, right: 12, background: '#fef3c7', color: '#92400e', borderRadius: 99, padding: '2px 8px', fontSize: 10, fontWeight: 700 }}>{q.highlight}</div>}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+            <div style={{ width: 44, height: 44, borderRadius: 12, background: q.color, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 800, fontSize: 14 }}>{q.logo}</div>
+            <div>
+              <div style={{ fontWeight: 700, fontSize: 15 }}>{q.carrier}</div>
+              <div style={{ fontSize: 12, color: '#9ca3af' }}>A.M. Best: {q.rating}</div>
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 20, marginBottom: 12 }}>
+            <div><div style={{ fontWeight: 800, fontSize: 22, color: '#4f46e5' }}>${q.monthly}<span style={{ fontSize: 13, fontWeight: 400, color: '#9ca3af' }}>/mo</span></div><div style={{ fontSize: 11, color: '#9ca3af' }}>${q.annual}/year</div></div>
+          </div>
+          <div style={{ fontSize: 12, color: '#4b5563' }}>
+            <div>Coverage: {q.coverage}</div>
+            <div style={{ marginTop: 4 }}>Deductible: {q.deductible}</div>
+          </div>
+        </div>
+      ))}
+    </div>
+  </div>
+);
+
+const InsuranceSelectedScreen = ({ quote, go }) => {
+  if (!quote) { go('insurance-quotes'); return null; }
+  const [step, setStep] = useState(0);
+  return (
+    <div style={{ minHeight: '100%' }}>
+      <NavHeader title="Review & Apply" onBack={() => go('insurance-quotes')} />
+      <div style={{ padding: 20 }}>
+        <div style={{ background: '#f9fafb', border: '1.5px solid #e5e7eb', borderRadius: 16, padding: '16px', marginBottom: 20 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+            <div style={{ width: 48, height: 48, borderRadius: 12, background: quote.color, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 800 }}>{quote.logo}</div>
+            <div><div style={{ fontWeight: 700, fontSize: 16 }}>{quote.carrier}</div><div style={{ fontSize: 12, color: '#9ca3af' }}>A.M. Best: {quote.rating}</div></div>
+          </div>
+          <div style={{ fontWeight: 800, fontSize: 28, color: '#4f46e5', marginBottom: 4 }}>${quote.monthly}<span style={{ fontSize: 14, fontWeight: 400, color: '#9ca3af' }}>/month</span></div>
+          <div style={{ fontSize: 13, color: '#6b7280' }}>${quote.annual}/year · {quote.coverage}</div>
+        </div>
+        {step === 0 ? (
+          <>
+            <div style={{ marginBottom: 20 }}>
+              {[['Coverage includes', '✅ Dwelling, personal property, liability, loss of use'], ['Deductible', `✅ ${quote.deductible} — standard`], ['Texas discounts', '✅ Wind mitigation credit applied'], ['Policy start', '✅ Can bind within 24 hours']].map(([l, v]) => (
+                <div key={l} style={{ padding: '8px 0', fontSize: 13, borderBottom: '1px solid #f3f4f6' }}>
+                  <div style={{ color: '#9ca3af', fontSize: 11, marginBottom: 2 }}>{l}</div>
+                  <div style={{ fontWeight: 600 }}>{v}</div>
+                </div>
+              ))}
+            </div>
+            <Btn onClick={() => setStep(1)}>Apply for This Policy</Btn>
+          </>
+        ) : (
+          <div style={{ textAlign: 'center', paddingTop: 20 }}>
+            <div style={{ fontSize: 48, marginBottom: 16 }}>🎉</div>
+            <div style={{ fontSize: 20, fontWeight: 800, marginBottom: 8 }}>Application Submitted!</div>
+            <div style={{ fontSize: 13, color: '#6b7280', marginBottom: 24, lineHeight: 1.6 }}>
+              {quote.carrier} will contact you within 24 hours to finalize your policy. Your current coverage stays active during the switch.
+            </div>
+            <Btn onClick={() => go('home')}>Back to Home</Btn>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+// ═══════════════════════════════════════════════════════════════════
+// PRO APP SCREENS
+// ═══════════════════════════════════════════════════════════════════
+
+const ProDashboardScreen = ({ go }) => (
+  <div style={{ minHeight: '100%', background: '#f9fafb' }}>
+    <div style={{ background: 'linear-gradient(135deg, #1e3a5f, #1e40af)', padding: '20px 20px 24px', color: '#fff' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+        <div><div style={{ fontSize: 13, opacity: 0.8 }}>Pro Dashboard</div><div style={{ fontSize: 18, fontWeight: 800 }}>Marcus Johnson</div></div>
+        <div style={{ textAlign: 'right' }}><div style={{ fontSize: 10, opacity: 0.7 }}>Status</div><div style={{ background: '#22c55e', borderRadius: 99, padding: '3px 10px', fontSize: 11, fontWeight: 700 }}>● Online</div></div>
+      </div>
+    </div>
+    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, padding: '16px 16px 0' }}>
+      {[['💰', '$2,847', 'This week'], ['⭐', '4.8', 'Rating'], ['📋', '12', 'Jobs done'], ['⚡', '2', 'New requests']].map(([ic, v, l]) => (
+        <div key={l} style={{ background: '#fff', borderRadius: 14, padding: '14px', textAlign: 'center' }}>
+          <div style={{ fontSize: 22 }}>{ic}</div>
+          <div style={{ fontWeight: 800, fontSize: 18, marginTop: 4 }}>{v}</div>
+          <div style={{ fontSize: 11, color: '#9ca3af' }}>{l}</div>
+        </div>
+      ))}
+    </div>
+    <div style={{ padding: '16px 16px 0' }}>
+      <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 10 }}>Incoming Request</div>
+      <div onClick={() => go('pro-job-accept')} style={{ background: '#fff', border: '2px solid #4f46e5', borderRadius: 16, padding: '16px', cursor: 'pointer' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 8 }}>
+          <div style={{ fontWeight: 700, fontSize: 14 }}>HVAC Diagnostic & Repair</div>
+          <span style={{ background: '#ede9fe', color: '#4f46e5', borderRadius: 99, padding: '2px 8px', fontSize: 11, fontWeight: 700 }}>Urgent</span>
+        </div>
+        <div style={{ fontSize: 12, color: '#6b7280', lineHeight: 1.5 }}>AC completely out · 1234 Elm St, Dallas TX · Today 2:00 PM</div>
+        <div style={{ display: 'flex', gap: 12, marginTop: 10 }}>
+          <div style={{ fontSize: 12, color: '#4b5563' }}>📍 2.1 mi away</div>
+          <div style={{ fontSize: 12, color: '#4b5563' }}>💰 Est. $120–$350</div>
+        </div>
+        <div style={{ marginTop: 12, fontSize: 12, color: '#4f46e5', fontWeight: 600 }}>Tap to view & accept ›</div>
+      </div>
+    </div>
+    <div style={{ padding: '16px 16px 0' }}>
+      <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 10 }}>Today's Schedule</div>
+      {[['9:00 AM', 'Annual HVAC tune-up', '432 Oak Ave', 'Done'], ['2:00 PM', 'AC Diagnostic', '1234 Elm St', 'Upcoming']].map(([t, j, a, s]) => (
+        <div key={t} style={{ background: '#fff', borderRadius: 12, padding: '12px 14px', marginBottom: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div><div style={{ fontWeight: 600, fontSize: 13 }}>{j}</div><div style={{ fontSize: 11, color: '#9ca3af' }}>{t} · {a}</div></div>
+          <span style={{ fontSize: 11, fontWeight: 700, color: s === 'Done' ? '#16a34a' : '#4f46e5' }}>{s}</span>
+        </div>
+      ))}
+    </div>
+    <div style={{ padding: '16px' }}>
+      <button onClick={() => go('pro-onboarding-1')} style={{ width: '100%', background: '#f3f4f6', border: '1.5px dashed #d1d5db', borderRadius: 14, padding: '12px', fontSize: 13, color: '#6b7280', cursor: 'pointer' }}>
+        ← View Pro Onboarding Flow
+      </button>
+    </div>
+  </div>
+);
+
+const ProOnboarding1 = ({ go }) => (
+  <div style={{ minHeight: '100%' }}>
+    <div style={{ background: 'linear-gradient(135deg, #1e3a5f, #1e40af)', padding: '32px 24px 24px', color: '#fff', textAlign: 'center' }}>
+      <div style={{ fontSize: 40, marginBottom: 12 }}>🔧</div>
+      <div style={{ fontSize: 22, fontWeight: 800, marginBottom: 8 }}>Join HomeAgent Pros</div>
+      <div style={{ fontSize: 13, opacity: 0.85, lineHeight: 1.6 }}>Dallas's fastest-growing home services platform. Set your own schedule, keep more of what you earn.</div>
+    </div>
+    <div style={{ padding: '20px 20px 0' }}>
+      <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 14, color: '#1f2937' }}>Why pros choose HomeAgent</div>
+      {[['💰', 'Keep 82–95%', 'Low commission: 5–18% based on job size'], ['📱', 'Mobile-first', 'Accept, track, and invoice from your phone'], ['🛡', 'Insured customers', 'Every booking is payment-guaranteed'], ['📅', 'Your schedule', 'Accept only jobs that fit your calendar']].map(([ic, t, s]) => (
+        <div key={t} style={{ display: 'flex', gap: 14, alignItems: 'flex-start', padding: '10px 0', borderBottom: '1px solid #f3f4f6' }}>
+          <span style={{ fontSize: 22 }}>{ic}</span>
+          <div><div style={{ fontWeight: 600, fontSize: 13 }}>{t}</div><div style={{ fontSize: 12, color: '#9ca3af' }}>{s}</div></div>
+        </div>
+      ))}
+    </div>
+    <div style={{ padding: 20 }}>
+      <div style={{ display: 'flex', gap: 4, marginBottom: 16 }}>
+        {[1,2,3,4,5].map(n => <div key={n} style={{ flex: 1, height: 4, borderRadius: 2, background: n === 1 ? '#4f46e5' : '#e5e7eb' }} />)}
+      </div>
+      <Btn onClick={() => go('pro-onboarding-2')}>Get Started</Btn>
+    </div>
+  </div>
+);
+
+const ProOnboarding2 = ({ go }) => {
+  const [specialty, setSpecialty] = useState([]);
+  const opts = ['Residential Cooling', 'Residential Heating', 'Ductwork & Air Quality', 'Light Commercial HVAC', 'Heat Pump Systems'];
+  const toggle = v => setSpecialty(s => s.includes(v) ? s.filter(x => x !== v) : [...s, v]);
+  return (
+    <div style={{ minHeight: '100%' }}>
+      <NavHeader title="Your Specialties" />
+      <div style={{ padding: 20 }}>
+        <div style={{ fontSize: 14, color: '#6b7280', marginBottom: 20 }}>Select all HVAC specializations that apply. This helps us match you to the right jobs.</div>
+        {opts.map(o => (
+          <button key={o} onClick={() => toggle(o)} style={{ display: 'flex', alignItems: 'center', width: '100%', background: specialty.includes(o) ? '#ede9fe' : '#f9fafb', border: specialty.includes(o) ? '1.5px solid #818cf8' : '1.5px solid #e5e7eb', borderRadius: 14, padding: '14px 16px', marginBottom: 10, fontSize: 13, fontWeight: 600, color: specialty.includes(o) ? '#4f46e5' : '#374151', cursor: 'pointer', textAlign: 'left' }}>
+            <span style={{ marginRight: 12, fontSize: 18 }}>{specialty.includes(o) ? '☑' : '☐'}</span>{o}
+          </button>
+        ))}
+        <div style={{ display: 'flex', gap: 4, margin: '20px 0 12px' }}>
+          {[1,2,3,4,5].map(n => <div key={n} style={{ flex: 1, height: 4, borderRadius: 2, background: n <= 2 ? '#4f46e5' : '#e5e7eb' }} />)}
+        </div>
+        <Btn onClick={() => go('pro-onboarding-3')} disabled={specialty.length === 0}>Continue</Btn>
+      </div>
+    </div>
+  );
+};
+
+const ProOnboarding3 = ({ go }) => {
+  const [license, setLicense] = useState('');
+  return (
+    <div style={{ minHeight: '100%' }}>
+      <NavHeader title="TDLR License" />
+      <div style={{ padding: 20 }}>
+        <div style={{ background: '#fef3c7', border: '1px solid #fcd34d', borderRadius: 14, padding: '12px 14px', marginBottom: 20 }}>
+          <div style={{ fontWeight: 700, fontSize: 13, color: '#92400e' }}>⚠️ Manual Verification (V1)</div>
+          <div style={{ fontSize: 12, color: '#78350f', marginTop: 4, lineHeight: 1.5 }}>Texas TDLR has no public real-time API. Our team manually verifies your license using the TDLR public lookup tool. Allow 1–2 business days.</div>
+        </div>
+        <div style={{ marginBottom: 20 }}>
+          <label style={{ display: 'block', fontWeight: 700, fontSize: 14, marginBottom: 8 }}>TDLR License Number</label>
+          <input value={license} onChange={e => setLicense(e.target.value)} placeholder="e.g. TACLA12345C"
+            style={{ width: '100%', borderRadius: 12, border: '1.5px solid #e5e7eb', padding: '12px 14px', fontSize: 14, outline: 'none', boxSizing: 'border-box', fontFamily: 'monospace', letterSpacing: 1 }} />
+          <div style={{ fontSize: 12, color: '#9ca3af', marginTop: 6 }}>Your 8–12 character TDLR HVAC contractor license number</div>
+        </div>
+        <div style={{ marginBottom: 20 }}>
+          <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 8 }}>Upload License Document (optional)</div>
+          <div style={{ background: '#f9fafb', border: '2px dashed #d1d5db', borderRadius: 14, padding: '24px', textAlign: 'center', cursor: 'pointer' }}>
+            <div style={{ fontSize: 32, marginBottom: 8 }}>📎</div>
+            <div style={{ fontSize: 13, color: '#9ca3af' }}>Tap to upload PDF or photo</div>
+          </div>
+        </div>
+        <div style={{ display: 'flex', gap: 4, marginBottom: 16 }}>
+          {[1,2,3,4,5].map(n => <div key={n} style={{ flex: 1, height: 4, borderRadius: 2, background: n <= 3 ? '#4f46e5' : '#e5e7eb' }} />)}
+        </div>
+        <Btn onClick={() => go('pro-onboarding-4')} disabled={!license.trim()}>Submit License for Verification</Btn>
+      </div>
+    </div>
+  );
+};
+
+const ProOnboarding4 = ({ go }) => {
+  const [paid, setPaid] = useState(false);
+  return (
+    <div style={{ minHeight: '100%' }}>
+      <NavHeader title="Background Check" />
+      <div style={{ padding: 20 }}>
+        <div style={{ textAlign: 'center', marginBottom: 24 }}>
+          <div style={{ fontSize: 48, marginBottom: 12 }}>🔍</div>
+          <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 8 }}>Background Check Required</div>
+          <div style={{ fontSize: 13, color: '#6b7280', lineHeight: 1.6 }}>All HomeAgent pros complete a background check via Checkr. This covers criminal history, sex offender registry, and identity verification.</div>
+        </div>
+        <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 14, padding: '14px 16px', marginBottom: 20 }}>
+          <div style={{ fontWeight: 700, color: '#15803d', fontSize: 13, marginBottom: 8 }}>⏱ How it works</div>
+          {['Pay the one-time background check fee', 'Checkr sends you a secure link to complete', 'Results arrive in 2–5 business days (async)', 'Webhook notifies us → account activated automatically'].map((s, i) => (
+            <div key={i} style={{ fontSize: 12, color: '#166534', padding: '4px 0', display: 'flex', gap: 8 }}><span>{i+1}.</span><span>{s}</span></div>
+          ))}
+        </div>
+        <div style={{ background: '#f9fafb', border: '1.5px solid #e5e7eb', borderRadius: 14, padding: '14px 16px', marginBottom: 20 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 15 }}>
+            <span style={{ fontWeight: 700 }}>Background Check Fee</span>
+            <span style={{ fontWeight: 800 }}>$38.00</span>
+          </div>
+          <div style={{ fontSize: 11, color: '#9ca3af', marginTop: 4 }}>One-time · Paid by pro · Processed by Checkr</div>
+        </div>
+        <div style={{ display: 'flex', gap: 4, marginBottom: 16 }}>
+          {[1,2,3,4,5].map(n => <div key={n} style={{ flex: 1, height: 4, borderRadius: 2, background: n <= 4 ? '#4f46e5' : '#e5e7eb' }} />)}
+        </div>
+        {!paid ? (
+          <Btn onClick={() => setPaid(true)}>Pay $38 & Start Background Check</Btn>
+        ) : (
+          <div>
+            <div style={{ background: '#dcfce7', border: '1.5px solid #86efac', borderRadius: 14, padding: '12px', textAlign: 'center', marginBottom: 16 }}>
+              <div style={{ fontWeight: 700, color: '#15803d' }}>✅ Payment received · Check initiated</div>
+              <div style={{ fontSize: 12, color: '#166534', marginTop: 4 }}>Checkr link sent to your email. Results in 2–5 days.</div>
+            </div>
+            <Btn onClick={() => go('pro-onboarding-5')}>Continue</Btn>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+const ProOnboarding5 = ({ go }) => (
+  <div style={{ minHeight: '100%' }}>
+    <NavHeader title="COI Upload" />
+    <div style={{ padding: 20 }}>
+      <div style={{ marginBottom: 20 }}>
+        <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 8 }}>Certificate of Insurance</div>
+        <div style={{ fontSize: 13, color: '#6b7280', lineHeight: 1.6 }}>Upload your current Certificate of Insurance (COI). Minimum coverage: $1M general liability. This must be renewed annually.</div>
+      </div>
+      <div style={{ background: '#f9fafb', border: '2px dashed #d1d5db', borderRadius: 16, padding: '32px 20px', textAlign: 'center', marginBottom: 20, cursor: 'pointer' }}>
+        <div style={{ fontSize: 40, marginBottom: 10 }}>📄</div>
+        <div style={{ fontWeight: 600, fontSize: 14, color: '#374151' }}>Upload COI Document</div>
+        <div style={{ fontSize: 12, color: '#9ca3af', marginTop: 4 }}>PDF, JPG, or PNG · Max 10MB</div>
+      </div>
+      <div style={{ background: '#ede9fe', border: '1px solid #c4b5fd', borderRadius: 14, padding: '12px 14px', marginBottom: 24 }}>
+        <div style={{ fontWeight: 700, fontSize: 13, color: '#4f46e5', marginBottom: 6 }}>📋 Account activation checklist</div>
+        {[['✅', 'TDLR license submitted (pending manual verify)'], ['🔄', 'Background check in progress (2–5 days)'], ['⬜', 'COI upload — complete this step']].map(([ic, t]) => (
+          <div key={t} style={{ display: 'flex', gap: 8, fontSize: 12, color: '#5b21b6', padding: '4px 0' }}><span>{ic}</span><span>{t}</span></div>
+        ))}
+        <div style={{ marginTop: 8, fontSize: 12, color: '#7c3aed' }}>Account goes live when all 3 are verified ✓</div>
+      </div>
+      <div style={{ display: 'flex', gap: 4, marginBottom: 16 }}>
+        {[1,2,3,4,5].map(n => <div key={n} style={{ flex: 1, height: 4, borderRadius: 2, background: '#4f46e5' }} />)}
+      </div>
+      <Btn onClick={() => go('pro-pending')}>Submit COI & Finish</Btn>
+    </div>
+  </div>
+);
+
+const ProPendingScreen = ({ go }) => (
+  <div style={{ minHeight: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 24, textAlign: 'center' }}>
+    <div style={{ width: 80, height: 80, borderRadius: 40, background: '#fef3c7', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 40, marginBottom: 20 }}>⏳</div>
+    <div style={{ fontSize: 22, fontWeight: 800, marginBottom: 6 }}>Application Submitted!</div>
+    <div style={{ fontSize: 13, color: '#6b7280', marginBottom: 24, lineHeight: 1.6 }}>
+      Your account is <strong>Pending</strong>. We're verifying your credentials. You'll get a push notification when you're activated.
+    </div>
+    <div style={{ background: '#f9fafb', border: '1.5px solid #e5e7eb', borderRadius: 18, padding: '16px 20px', width: '100%', textAlign: 'left', marginBottom: 24 }}>
+      <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 12 }}>Pending Items</div>
+      {[['🔄', 'TDLR License', 'Manual verification · 1–2 business days'], ['🔄', 'Background Check', 'Checkr processing · 2–5 business days'], ['✅', 'COI Upload', 'Received — under review']].map(([ic, t, s]) => (
+        <div key={t} style={{ display: 'flex', gap: 12, padding: '8px 0', borderBottom: '1px solid #f3f4f6', fontSize: 13 }}>
+          <span style={{ fontSize: 16 }}>{ic}</span>
+          <div><div style={{ fontWeight: 600 }}>{t}</div><div style={{ fontSize: 11, color: '#9ca3af' }}>{s}</div></div>
+        </div>
+      ))}
+    </div>
+    <button onClick={() => go('pro-dashboard')} style={{ fontSize: 13, color: '#4f46e5', fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer' }}>
+      Skip to Dashboard (demo) ›
+    </button>
+  </div>
+);
+
+const ProJobAcceptScreen = ({ go }) => {
+  const [accepted, setAccepted] = useState(false);
+  return (
+    <div style={{ minHeight: '100%' }}>
+      <NavHeader title="New Job Request" onBack={() => go('pro-dashboard')} />
+      <div style={{ padding: 20 }}>
+        <div style={{ background: '#ede9fe', border: '1.5px solid #c4b5fd', borderRadius: 16, padding: '16px', marginBottom: 20 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+            <div style={{ fontWeight: 700, fontSize: 16 }}>HVAC Diagnostic & Repair</div>
+            <span style={{ background: '#fef3c7', color: '#92400e', borderRadius: 99, padding: '2px 8px', fontSize: 11, fontWeight: 700 }}>⚡ Urgent</span>
+          </div>
+          {[['📍', '1234 Elm St, Dallas TX 75201 · 2.1 mi'], ['🕐', 'Today · 2:00 PM'], ['💰', 'Est. $120–$350 (diagnostic + labor)'], ['🏠', 'Single family home · HVAC unit completely out']].map(([ic, t]) => (
+            <div key={t} style={{ display: 'flex', gap: 8, fontSize: 12, color: '#5b21b6', padding: '4px 0' }}><span>{ic}</span><span>{t}</span></div>
+          ))}
+        </div>
+        <div style={{ marginBottom: 20 }}>
+          <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 8 }}>Homeowner Note</div>
+          <div style={{ background: '#f9fafb', borderRadius: 12, padding: '12px 14px', fontSize: 13, color: '#4b5563', lineHeight: 1.5 }}>
+            "AC completely stopped working this morning. Checked the breaker — it's fine. Unit is about 8 years old. Sounds completely dead. It's 96°F outside, I have 2 kids at home."
+          </div>
+        </div>
+        <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 14, padding: '12px 14px', marginBottom: 20, fontSize: 12, color: '#15803d' }}>
+          💰 Your estimated payout: <strong>$98–$285</strong> after HomeAgent commission (18% on jobs under $500)
+        </div>
+        {!accepted ? (
+          <div style={{ display: 'flex', gap: 10 }}>
+            <Btn onClick={() => go('pro-dashboard')} variant="secondary" className="flex-1">Decline</Btn>
+            <Btn onClick={() => setAccepted(true)} className="flex-1">Accept Job</Btn>
+          </div>
+        ) : (
+          <div>
+            <div style={{ background: '#dcfce7', border: '1.5px solid #86efac', borderRadius: 14, padding: '14px', textAlign: 'center', marginBottom: 16 }}>
+              <div style={{ fontWeight: 700, color: '#15803d', fontSize: 16 }}>✅ Job Accepted!</div>
+              <div style={{ fontSize: 12, color: '#166534', marginTop: 4 }}>Homeowner notified. Navigate to job site.</div>
+            </div>
+            <Btn onClick={() => go('pro-job-active')}>Start Navigation</Btn>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+const ProJobActiveScreen = ({ go }) => {
+  const [stage, setStage] = useState(0);
+  const stages = ['En Route', 'On Site', 'Diagnosing', 'Repairing', 'Done'];
+  return (
+    <div style={{ minHeight: '100%' }}>
+      <NavHeader title="Active Job" />
+      <div style={{ padding: 20 }}>
+        <div style={{ background: 'linear-gradient(135deg, #1e3a5f, #1e40af)', borderRadius: 16, padding: '16px', color: '#fff', marginBottom: 20 }}>
+          <div style={{ fontWeight: 800, fontSize: 18, marginBottom: 4 }}>{stages[stage]}</div>
+          <div style={{ fontSize: 12, opacity: 0.8 }}>HVAC Diagnostic · 1234 Elm St</div>
+          <div style={{ display: 'flex', gap: 4, marginTop: 12 }}>
+            {stages.map((s, i) => <div key={s} style={{ flex: 1, height: 4, borderRadius: 2, background: i <= stage ? '#60a5fa' : 'rgba(255,255,255,0.3)' }} />)}
+          </div>
+        </div>
+        <div style={{ marginBottom: 20 }}>
+          <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 10 }}>Job Progress</div>
+          {stages.map((s, i) => (
+            <div key={s} onClick={() => setStage(i)} style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '10px 0', cursor: 'pointer', borderBottom: '1px solid #f3f4f6' }}>
+              <div style={{ width: 32, height: 32, borderRadius: 16, background: i < stage ? '#4f46e5' : i === stage ? '#4f46e5' : '#f3f4f6', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, color: i <= stage ? '#fff' : '#9ca3af', boxShadow: i === stage ? '0 0 0 4px rgba(79,70,229,0.2)' : 'none' }}>
+                {i < stage ? '✓' : i + 1}
+              </div>
+              <span style={{ fontSize: 14, fontWeight: i === stage ? 700 : 400, color: i <= stage ? '#1f2937' : '#9ca3af' }}>{s}</span>
+              {i === stage && <span style={{ marginLeft: 'auto', background: '#ede9fe', color: '#4f46e5', borderRadius: 99, padding: '2px 8px', fontSize: 11, fontWeight: 700 }}>Now</span>}
+            </div>
+          ))}
+        </div>
+        <div style={{ marginBottom: 16 }}>
+          <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 8 }}>Job Notes</div>
+          <textarea placeholder="Add notes, parts needed, diagnosis…" rows={3}
+            style={{ width: '100%', borderRadius: 12, border: '1.5px solid #e5e7eb', padding: '10px 12px', fontSize: 13, resize: 'none', outline: 'none', boxSizing: 'border-box' }} />
+        </div>
+        <Btn onClick={() => go('pro-job-done')}>Mark Job Complete</Btn>
+      </div>
+    </div>
+  );
+};
+
+const ProJobDoneScreen = ({ go }) => (
+  <div style={{ minHeight: '100%' }}>
+    <NavHeader title="Submit Invoice" />
+    <div style={{ padding: 20 }}>
+      <div style={{ marginBottom: 20 }}>
+        <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 10 }}>Final Invoice</div>
+        {[['Service', 'Diagnostic + Capacitor Replacement', '$173.00'], ['Labor', '1.5 hrs @ $85/hr', '$127.50']].map(([t, d, v]) => (
+          <div key={t} style={{ background: '#f9fafb', borderRadius: 12, padding: '12px 14px', marginBottom: 8 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span style={{ fontWeight: 600, fontSize: 13 }}>{t}</span><span style={{ fontWeight: 700, fontSize: 14 }}>{v}</span>
+            </div>
+            <div style={{ fontSize: 12, color: '#9ca3af', marginTop: 2 }}>{d}</div>
+          </div>
+        ))}
+        <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 14px', background: '#ede9fe', borderRadius: 12, fontSize: 15, fontWeight: 800 }}>
+          <span>Subtotal</span><span>$300.50</span>
+        </div>
+        <div style={{ fontSize: 12, color: '#9ca3af', padding: '8px 14px' }}>HomeAgent fee (18%): −$54.09 · Your payout: ~$246.41 via ACH 2–3 days</div>
+      </div>
+      <div style={{ background: '#fef3c7', border: '1px solid #fcd34d', borderRadius: 14, padding: '12px 14px', marginBottom: 20, fontSize: 12, color: '#92400e' }}>
+        ⏳ Payment releases after homeowner signs off. 48-hr dispute window then ACH payout in 2–3 business days.
+      </div>
+      <Btn onClick={() => go('pro-dashboard')}>Submit Invoice & Complete Job</Btn>
+    </div>
+  </div>
+);
+
+// ═══════════════════════════════════════════════════════════════════
+// NAVIGATION CONFIG
+// ═══════════════════════════════════════════════════════════════════
+
+const HOMEOWNER_SCREENS = {
+  'home':               { label: 'Home',            component: HomeScreen },
+  'chat':               { label: 'AI Chat',          component: ChatScreen },
+  'lifesafety':         { label: '⚠️ Life-Safety',   component: LifeSafetyScreen },
+  'urgent-input':       { label: 'Urgent Input',     component: UrgentInputScreen },
+  'urgent-queue':       { label: 'Urgent Queue',     component: UrgentQueueScreen },
+  'pro-shortlist':      { label: 'Pro Shortlist',    component: ProShortlistScreen },
+  'pro-profile':        { label: 'Pro Profile',      component: ProProfileScreen },
+  'schedule':           { label: 'Schedule',         component: ScheduleScreen },
+  'payment':            { label: 'Payment',          component: PaymentScreen },
+  'booking-confirmed':  { label: 'Booking Confirmed', component: BookingConfirmedScreen },
+  'job-tracking':       { label: 'Job Tracking',     component: JobTrackingScreen },
+  'job-complete':       { label: 'Job Complete',     component: JobCompleteScreen },
+  'review':             { label: 'Review',           component: ReviewScreen },
+  'insurance-home':     { label: 'Insurance Home',   component: InsuranceHomeScreen },
+  'insurance-quotes':   { label: 'Insurance Quotes', component: InsuranceQuotesScreen },
+  'insurance-selected': { label: 'Insurance Detail', component: InsuranceSelectedScreen },
+};
+
+const PRO_SCREENS = {
+  'pro-dashboard':    { label: 'Dashboard',         component: ProDashboardScreen },
+  'pro-onboarding-1': { label: 'Onboarding 1',      component: ProOnboarding1 },
+  'pro-onboarding-2': { label: 'Onboarding 2',      component: ProOnboarding2 },
+  'pro-onboarding-3': { label: 'TDLR License',      component: ProOnboarding3 },
+  'pro-onboarding-4': { label: 'Background Check',  component: ProOnboarding4 },
+  'pro-onboarding-5': { label: 'COI Upload',        component: ProOnboarding5 },
+  'pro-pending':      { label: 'Pending',           component: ProPendingScreen },
+  'pro-job-accept':   { label: 'Accept Job',        component: ProJobAcceptScreen },
+  'pro-job-active':   { label: 'Active Job',        component: ProJobActiveScreen },
+  'pro-job-done':     { label: 'Submit Invoice',    component: ProJobDoneScreen },
+};
+
+// ═══════════════════════════════════════════════════════════════════
+// ROOT APP
+// ═══════════════════════════════════════════════════════════════════
+
+function App() {
+  const [mode, setMode] = useState('homeowner');
+  const [screen, setScreen] = useState('home');
+  const [selectedPro, setSelectedPro] = useState(PROS[0]);
+  const [selectedQuote, setSelectedQuote] = useState(null);
+
+  const go = (s) => setScreen(s);
+
+  const switchMode = (m) => {
+    setMode(m);
+    setScreen(m === 'homeowner' ? 'home' : 'pro-dashboard');
+  };
+
+  const allScreens = mode === 'homeowner' ? HOMEOWNER_SCREENS : PRO_SCREENS;
+  const screenKeys = Object.keys(allScreens);
+  const currentLabel = allScreens[screen]?.label || screen;
+
+  const renderScreen = () => {
+    const props = { go, setSelectedPro, setSelectedQuote, pro: selectedPro, quote: selectedQuote };
+    const Comp = allScreens[screen]?.component;
+    if (!Comp) return <div style={{ padding: 20, color: '#666' }}>Screen not found: {screen}</div>;
+    return <Comp {...props} />;
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', paddingTop: 32, paddingBottom: 40, gap: 24 }}>
+      <div style={{ textAlign: 'center' }}>
+        <div style={{ color: '#fff', fontSize: 24, fontWeight: 800, letterSpacing: -0.5 }}>HomeAgent</div>
+        <div style={{ color: '#888', fontSize: 12, marginTop: 2 }}>Interactive Prototype · V1 Dallas MVP</div>
+      </div>
+
+      {/* Mode toggle */}
+      <div style={{ display: 'flex', background: 'rgba(255,255,255,0.08)', borderRadius: 99, padding: 4, gap: 2 }}>
+        {[['homeowner', '🏠 Homeowner App'], ['pro', '🔧 Pro App']].map(([m, label]) => (
+          <button key={m} onClick={() => switchMode(m)}
+            style={{ padding: '8px 20px', borderRadius: 99, border: 'none', fontWeight: 700, fontSize: 13, cursor: 'pointer', transition: 'all 0.2s', background: mode === m ? '#4f46e5' : 'transparent', color: mode === m ? '#fff' : '#888' }}>
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {/* Phone */}
+      <div className="phone-outer">
+        <div className="phone-screen">
+          <StatusBar />
+          <div className="screen-content">
+            {renderScreen()}
+          </div>
+          <div className="home-indicator"><div className="home-bar" /></div>
+        </div>
+      </div>
+
+      {/* Current screen label */}
+      <div style={{ color: '#666', fontSize: 12, background: 'rgba(255,255,255,0.05)', borderRadius: 99, padding: '4px 14px' }}>
+        {currentLabel}
+      </div>
+
+      {/* Quick nav */}
+      <div style={{ maxWidth: 600, width: '100%', padding: '0 16px' }}>
+        <div style={{ color: '#555', fontSize: 11, fontWeight: 700, letterSpacing: 1, textTransform: 'uppercase', marginBottom: 10, textAlign: 'center' }}>
+          {mode === 'homeowner' ? 'Homeowner Flows' : 'Pro Flows'}
+        </div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, justifyContent: 'center' }}>
+          {screenKeys.map(key => (
+            <button key={key} onClick={() => go(key)} className={`nav-pill ${screen === key ? 'active' : ''}`}>
+              {allScreens[key].label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div style={{ color: '#444', fontSize: 11, textAlign: 'center', lineHeight: 1.6, maxWidth: 480, padding: '0 16px' }}>
+        All screens are clickable. Navigation pills jump to any screen.<br />
+        AI chat auto-advances — or tap the suggested reply. Life-safety trigger: type "gas smell".<br />
+        To serve locally: <code style={{ color: '#666', background: 'rgba(255,255,255,0.05)', borderRadius: 4, padding: '1px 5px' }}>python -m http.server 8080</code>
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+<div id="root"></div>
+</body>
+</html>
